@@ -12,6 +12,10 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+      - name: Prepare baseline without optional KernelSU
+        run: |
+          sed -i '/source "drivers\/kernelsu\/Kconfig"/d' drivers/Kconfig
+          sed -i '/kernelsu\//d' drivers/Makefile
       - name: Dependencies
         run: |
           sudo apt-get update -qq
@@ -31,6 +35,7 @@ jobs:
           args=(O=out ARCH=arm64 SUBARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_COMPAT=arm-linux-gnueabi-)
           make "${args[@]}" vendor/cas_defconfig 2>&1 | tee config.log
           grep -x 'CONFIG_BOARD_CAS=y' out/.config
+          if grep -qx CONFIG_BOARD_MUNCH=y out/.config; then exit 1; fi
           make -j$(nproc) "${args[@]}" 2>&1 | tee build.log
           mkdir -p artifacts
           cp out/arch/arm64/boot/Image artifacts/
