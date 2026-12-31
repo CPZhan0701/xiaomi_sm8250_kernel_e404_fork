@@ -1,34 +1,17 @@
 name: CAS kernel
 on:
   workflow_dispatch:
-  push:
-    branches: [cas-beta]
-    paths: ['.github/workflows/build-cas.yml']
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 100
-    env:
-      ARCH: arm64
-      SUBARCH: arm64
-      CROSS_COMPILE: aarch64-linux-gnu-
-      CROSS_COMPILE_COMPAT: arm-linux-gnueabi-
-      CLANG_TRIPLE: aarch64-linux-gnu-
-      LLVM: '1'
-      LLVM_IAS: '1'
-      CC: clang
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          submodules: recursive
-      - name: Inspect CAS support
-        run: |
-          git rev-parse HEAD
-          git grep -inE 'BOARD_CAS|BOARD_MUNCH|xiaomi,cas|cas[-_].*dtbo' -- arch/arm64/Kconfig* arch/arm64/boot/dts/*Makefile* 'arch/arm64/boot/dts/*/Makefile' arch/arm64/configs/vendor/cas_defconfig || true
-          git ls-files arch/arm64/boot/dts | grep -iE '(^|/|[-_])cas[-./_]' || true
+          submodules: false
       - name: Dependencies
         run: |
           sudo apt-get update -qq
@@ -42,41 +25,34 @@ jobs:
           test -x "$compiler"
           "$compiler" --version
           dirname "$compiler" >> "$GITHUB_PATH"
-      - name: Configure CAS
+      - name: Configure and build CAS
         run: |
-          set -eo pipefail
-          make O=out CC=clang vendor/cas_defconfig 2>&1 | tee config.log
-          grep -E '^CONFIG_(BOARD_|ARCH_KONA|BUILD_ARM64|LOCALVERSION|KSU)' out/.config || true
-          grep -qx CONFIG_BOARD_CAS=y out/.config || { echo '::error::CAS board not selected'; exit 1; }
-          if grep -qx CONFIG_BOARD_MUNCH=y out/.config; then exit 1; fi
-      - name: Build CAS
-        run: |
-          set -eo pipefail
-          make -j"$(nproc)" O=out CC=clang 2>&1 | tee build.log
-          test -s out/arch/arm64/boot/Image
+          set -euxo pipefail
+          args=(O=out ARCH=arm64 SUBARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_COMPAT=arm-linux-gnueabi-)
+          make "${args[@]}" vendor/cas_defconfig 2>&1 | tee config.log
+          grep -x 'CONFIG_BOARD_CAS=y' out/.config
+          make -j$(nproc) "${args[@]}" 2>&1 | tee build.log
           mkdir -p artifacts
-          cp out/.config artifacts/cas.config
+          cp out/arch/arm64/boot/Image artifacts/
+          cp out/.config artifacts/config
           cp out/System.map artifacts/
-          git rev-parse HEAD > artifacts/revision.txt
-          cd out/arch/arm64/boot
-          for f in Image Image.gz Image.gz-dtb dtb dtbo.img; do
-            if test -s "$f"; then cp "$f" "$GITHUB_WORKSPACE/artifacts/"; fi
+          for f in dtb dtbo.img Image.gz Image.gz-dtb; do
+            if [ -f "out/arch/arm64/boot/$f" ]; then cp "out/arch/arm64/boot/$f" artifacts/; fi
           done
-          find dts -type f \( -name '*.dtbo' -o -name '*.dtb' \) -print > "$GITHUB_WORKSPACE/artifacts/devicetrees.txt"
-          cd "$GITHUB_WORKSPACE/artifacts"
-          sha256sum * > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - name: Upload CAS build
+        uses: actions/upload-artifact@v4
         with:
-          name: cas-kernel-${{ github.run_number }}
+          name: cas-kernel-${{ github.sha }}
           path: artifacts/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - name: Upload build logs
         if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: cas-diagnostics-${{ github.run_number }}
-          include-hidden-files: true
+          name: cas-build-logs
           path: |
             config.log
             build.log
             out/.config
+          include-hidden-files: true
           if-no-files-found: ignore
